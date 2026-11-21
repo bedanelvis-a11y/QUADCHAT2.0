@@ -43,7 +43,7 @@ function newCode() {
 }
 
 function roomState(room) {
-  return { code: room.code, max: MAX_PER_ROOM, members: room.members.map(m => m.username) };
+  return { code: room.code, max: MAX_PER_ROOM, members: room.members.map(m => m.username), owner: room.owner.username, locked: room.locked };
 }
 
 function send(s, event, data) {
@@ -55,21 +55,30 @@ function broadcast(room, event, data) {
 }
 
 function createRoom(s) {
-  const room = { code: newCode(), members: [s] };
+  const room = { code: newCode(), members: [s], owner: s, locked: false, banned: new Set() };
   rooms.set(room.code, room);
   s.room = room;
   return room;
 }
 
+function closeRoom(room, owner) {
+  rooms.delete(room.code);              // the owner left -> the code is erased for everyone
+  const others = room.members.filter(m => m !== owner);
+  room.members = [];
+  for (const m of others) {
+    m.room = null;
+    const fresh = createRoom(m);        // everyone else gets a brand-new room of their own
+    send(m, 'state', roomState(fresh));
+    send(m, 'system', { text: owner.username + ' closed the room by leaving. You now have a new code.' });
+  }
+}
+
 function leaveRoom(s) {
   const room = s.room;
   if (!room) return;
-  room.members = room.members.filter(m => m !== s);
   s.room = null;
-  if (room.members.length === 0) {
-    rooms.delete(room.code);            // empty -> the code is erased for good
-    return;
-  }
+  if (room.owner === s) return closeRoom(room, s);   // owner leaves -> room closes
+  room.members = room.members.filter(m => m !== s);
   broadcast(room, 'state', roomState(room));
   broadcast(room, 'system', { text: s.username + ' left the room' });
 }
@@ -93,6 +102,7 @@ function createSession(username) {
     timer: null,
     expires: Date.now() + SESSION_MS,
     lastMsg: 0,
+    lastTyping: 0,
     fails: [],
   };
   sessions.set(s.token, s);
@@ -238,6 +248,8 @@ const server = http.createServer(async (req, res) => {
       const room = rooms.get(code);
       if (!room) { s.fails.push(now); return json(res, 404, { error: 'No room with that code' }); }
       if (room === s.room) return json(res, 400, { error: 'You are already in this room' });
+      if (room.banned.has(s.username.toLowerCase())) return json(res, 403, { error: 'You were removed from that room' });
+      if (room.locked) return json(res, 403, { error: 'That room is locked by its owner' });
       if (room.members.length >= MAX_PER_ROOM) return json(res, 409, { error: 'That room is full (' + MAX_PER_ROOM + '/' + MAX_PER_ROOM + ')' });
       leaveRoom(s);                     // your old code is erased if you were alone
       joinRoom(s, room);
@@ -253,6 +265,17 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { ok: true });
     }
 
+    // ---- typing indicator (tell the others in the room, not yourself)
+    if (route === 'POST /api/typing') {
+      if (!s.room) return json(res, 200, { ok: true });
+      const now = Date.now();
+      if (now - (s.lastTyping || 0) >= 1000) {          // at most one signal per second
+        s.lastTyping = now;
+        for (const m of s.room.members) if (m !== s) send(m, 'typing', { from: s.username });
+      }
+      return json(res, 200, { ok: true });
+    }
+
     // ---- send a chat message
     if (route === 'POST /api/send') {
       const body = await readBody(req);
@@ -263,6 +286,47 @@ const server = http.createServer(async (req, res) => {
       s.lastMsg = now;
       if (!s.room) return json(res, 400, { error: 'You are not in a room' });
       broadcast(s.room, 'message', { from: s.username, text, ts: now });
+      return json(res, 200, { ok: true });
+    }
+
+    // ---- typing indicator (tells the others in the room, not you)
+    if (route === 'POST /api/typing') {
+      const now = Date.now();
+      if (s.room && now - s.lastTyping >= 1000) {
+        s.lastTyping = now;
+        for (const m of s.room.members) if (m !== s) send(m, 'typing', { from: s.username });
+      }
+      return json(res, 200, { ok: true });
+    }
+
+    // ---- room owner: lock or unlock the room
+    if (route === 'POST /api/lock') {
+      const room = s.room;
+      if (!room || room.owner !== s) return json(res, 403, { error: 'Only the room owner can do that' });
+      const body = await readBody(req);
+      room.locked = !!body.locked;
+      broadcast(room, 'state', roomState(room));
+      broadcast(room, 'system', { text: s.username + (room.locked ? ' locked the room. No one new can join.' : ' unlocked the room.') });
+      return json(res, 200, { ok: true });
+    }
+
+    // ---- room owner: remove someone (they get a new code and cannot rejoin this room)
+    if (route === 'POST /api/kick') {
+      const room = s.room;
+      if (!room || room.owner !== s) return json(res, 403, { error: 'Only the room owner can do that' });
+      const body = await readBody(req);
+      const name = String(body.username || '').toLowerCase();
+      const target = room.members.find(m => m.username.toLowerCase() === name);
+      if (!target) return json(res, 404, { error: 'That person is not in the room' });
+      if (target === s) return json(res, 400, { error: "You can't remove yourself. Use New code to leave." });
+      room.members = room.members.filter(m => m !== target);
+      room.banned.add(name);
+      target.room = null;
+      broadcast(room, 'state', roomState(room));
+      broadcast(room, 'system', { text: target.username + ' was removed from the room' });
+      const fresh = createRoom(target);
+      send(target, 'state', roomState(fresh));
+      send(target, 'system', { text: 'The room owner removed you. You now have a new code.' });
       return json(res, 200, { ok: true });
     }
 
