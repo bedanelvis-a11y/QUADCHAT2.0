@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bedan</title>
+<title>QuadChat</title>
 <style>
   :root {
     --bg: #f3f5f9; --card: #ffffff; --text: #19212c; --muted: #657083; --line: #e1e6ee;
@@ -15,6 +15,7 @@
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
+  body { height: 100vh; height: 100dvh; }
   body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
   [hidden] { display: none !important; }
   button { font: inherit; cursor: pointer; }
@@ -69,13 +70,36 @@
   .m:not(.me) { border-bottom-left-radius: 4px; }
   .m .meta { font-size: 11px; opacity: .7; margin-bottom: 2px; white-space: normal; }
   .sys { align-self: center; color: var(--muted); font-size: 13px; padding: 2px 10px; }
+  .typing { min-height: 22px; padding: 0 18px 4px; font-size: 13px; color: var(--muted); font-style: italic; }
+  .mbar { display: none; }
+  .badge { font-size: 11px; font-weight: 700; color: var(--brand); border: 1px solid var(--brand); border-radius: 999px; padding: 0 7px; margin-left: 2px; }
+  .locked { color: var(--danger); font-weight: 700; }
+  ul.members li .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .rm { border: 1px solid var(--line); background: transparent; color: var(--danger); border-radius: 8px; padding: 3px 9px; font-size: 12px; font-weight: 600; }
+  .rm:hover { background: var(--theirs); }
   form.send { display: flex; gap: 10px; padding: 14px 18px; border-top: 1px solid var(--line); background: var(--card); }
   form.send .btn { padding: 0 22px; }
 
   @media (max-width: 760px) {
-    .main { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-    .side { border-right: 0; border-bottom: 1px solid var(--line); max-height: 46vh; }
+    input { font-size: 16px; }                       /* stops iPhones zooming in on typing */
+    .top { padding: 8px 12px; }
+    .top .who { display: none; }
+    .main { display: flex; flex-direction: column; }
+    .mbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%;
+            padding: 10px 14px; background: var(--card); color: var(--text); border: 0; border-bottom: 1px solid var(--line); text-align: left; }
+    .mbar .mcode { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 800; letter-spacing: .1em; color: var(--brand); }
+    .mbar .mmeta { color: var(--muted); font-size: 14px; flex: 1; }
+    .mbar .chev { color: var(--muted); font-size: 13px; font-weight: 600; }
+    .side { display: none; border-right: 0; border-bottom: 1px solid var(--line); max-height: 55vh; max-height: 55dvh; padding: 14px 16px; }
+    .main.open .side { display: block; }
+    .block { margin-bottom: 18px; }
     .code { font-size: 28px; }
+    .panel { flex: 1; min-height: 0; }
+    #msgs { padding: 12px; }
+    .m { max-width: 88%; }
+    .typing { padding: 0 14px 4px; }
+    form.send { padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); gap: 8px; }
+    form.send .btn { padding: 0 18px; }
   }
 </style>
 </head>
@@ -125,8 +149,13 @@
     <h1 class="logo" style="font-size:20px;margin:0">Quad<span>Chat</span></h1>
     <div><span class="who" id="who"></span><button class="btn ghost" id="logout" type="button">Log out</button></div>
   </div>
-  <div class="main">
-    <aside class="side">
+  <div class="main" id="main">
+    <button class="mbar" id="roomToggle" type="button" aria-expanded="false" aria-controls="side">
+      <span class="mcode" id="mCode">------</span>
+      <span class="mmeta" id="mMeta"></span>
+      <span class="chev" id="mChev">Room details &#9662;</span>
+    </button>
+    <aside class="side" id="side">
       <div class="block">
         <h3>Your room code</h3>
         <div class="code" id="code">------</div>
@@ -134,11 +163,15 @@
           <button class="btn ghost" id="copy" type="button">Copy</button>
           <button class="btn ghost" id="newRoom" type="button">New code</button>
         </div>
-        <p class="hint" style="margin-top:10px">Share this code. It is erased when everyone leaves or logs out.</p>
+        <div class="row" id="ownerRow" hidden>
+          <button class="btn ghost" id="lockBtn" type="button">Lock room</button>
+        </div>
+        <p class="hint" style="margin-top:10px">Share this code. The room closes if its owner leaves or logs out.</p>
       </div>
       <div class="block">
         <h3>In this room</h3>
         <div class="count" id="count"></div>
+        <p class="hint" id="ownerHint" style="margin:0 0 8px" hidden>You are the room owner. You can lock the room or remove people. If you leave, the room closes for everyone.</p>
         <ul class="members" id="members"></ul>
       </div>
       <div class="block">
@@ -152,6 +185,7 @@
     </aside>
     <section class="panel">
       <div id="msgs" aria-live="polite"></div>
+      <div class="typing" id="typing" aria-live="polite"></div>
       <form class="send" id="sendForm">
         <input id="text" placeholder="Type a message..." maxlength="500" autocomplete="off">
         <button class="btn" type="submit">Send</button>
@@ -164,7 +198,7 @@
 const $ = id => document.getElementById(id);
 let API = '';            // address of the QuadChat server ('' = same address as this page)
 let token = null;        // login token (kept per browser tab)
-let es = null, me = null, currentCode = null, mode = 'login';
+let es = null, me = null, currentCode = null, mode = 'login', roomInfo = null, lastTypingSent = 0;
 
 /* small safe wrappers around browser storage */
 const tab = {
@@ -214,7 +248,7 @@ async function findServer() {
 /* ---------- screens ---------- */
 function showAuth() {
   if (es) { es.close(); es = null; }
-  me = null; token = null; currentCode = null; tab.del('qc_token');
+  me = null; token = null; currentCode = null; roomInfo = null; tab.del('qc_token'); clearTypers();
   $('chat').hidden = true; $('auth').hidden = false;
   $('offline').hidden = true; $('authBox').hidden = false;
   $('msgs').innerHTML = ''; $('pass').value = '';
@@ -275,6 +309,7 @@ $('authForm').onsubmit = async e => {
 };
 
 $('logout').onclick = async () => {
+  if (!confirmLeave()) return;
   try { await api('/api/logout', {}); } catch (_) {}
   showAuth();
 };
@@ -286,6 +321,7 @@ function connect() {
   es.addEventListener('state', e => renderState(JSON.parse(e.data)));
   es.addEventListener('message', e => addMessage(JSON.parse(e.data)));
   es.addEventListener('system', e => addSystem(JSON.parse(e.data).text));
+  es.addEventListener('typing', e => onTyping(JSON.parse(e.data).from));
   es.onerror = async () => {
     if (es && es.readyState === EventSource.CLOSED) {   // server refused (session ended)
       try { await api('/api/me'); connect(); } catch (_) { showAuth(); }
@@ -296,20 +332,72 @@ function connect() {
 function renderState(s) {
   if (s.code !== currentCode) {
     if (currentCode !== null) $('msgs').innerHTML = '';   // new room -> fresh chat
+    clearTypers();
     currentCode = s.code;
     addSystem('You are in room ' + s.code);
   }
-  $('code').textContent = s.code;
+  roomInfo = s;
+  const isOwner = s.owner === me;
   const full = s.members.length >= s.max;
-  $('count').innerHTML = s.members.length + ' / ' + s.max + (full ? ' <span class="full">- room full</span>' : '');
+  $('code').textContent = s.code;
+  $('mCode').textContent = s.code;
+  $('count').innerHTML = s.members.length + ' / ' + s.max + (full ? ' <span class="full">- room full</span>' : '') + (s.locked ? ' <span class="locked">- locked</span>' : '');
+  $('mMeta').textContent = s.members.length + ' / ' + s.max + ' in room' + (s.locked ? ' (locked)' : '');
+  $('ownerRow').hidden = !isOwner;
+  $('ownerHint').hidden = !isOwner;
+  $('lockBtn').textContent = s.locked ? 'Unlock room' : 'Lock room';
   $('members').innerHTML = '';
   s.members.forEach(n => {
     const li = document.createElement('li');
     const dot = document.createElement('span'); dot.className = 'dot';
-    const name = document.createElement('span'); name.textContent = n + (n === me ? ' (you)' : '');
-    li.append(dot, name); $('members').append(li);
+    const name = document.createElement('span'); name.className = 'name'; name.textContent = n + (n === me ? ' (you)' : '');
+    li.append(dot, name);
+    if (n === s.owner) { const bd = document.createElement('span'); bd.className = 'badge'; bd.textContent = 'owner'; li.append(bd); }
+    if (isOwner && n !== me) {
+      const rm = document.createElement('button'); rm.type = 'button'; rm.className = 'rm'; rm.textContent = 'Remove';
+      rm.setAttribute('aria-label', 'Remove ' + n + ' from the room');
+      rm.onclick = async () => {
+        if (!confirm('Remove ' + n + ' from the room? They will not be able to rejoin with this code.')) return;
+        try { await api('/api/kick', { username: n }); } catch (err) { addSystem(err.message); }
+      };
+      li.append(rm);
+    }
+    $('members').append(li);
   });
 }
+
+/* owner leaving closes the room, so ask first when others are in it */
+function confirmLeave() {
+  if (roomInfo && roomInfo.owner === me && roomInfo.members.length > 1) {
+    return confirm('You are the room owner. If you leave, the room closes for everyone in it. Leave anyway?');
+  }
+  return true;
+}
+
+/* ---------- typing indicator ---------- */
+const typers = new Map();   // name -> timer that hides them after 3 seconds
+function renderTyping() {
+  const names = [...typers.keys()];
+  let t = '';
+  if (names.length === 1) t = names[0] + ' is typing...';
+  else if (names.length === 2) t = names[0] + ' and ' + names[1] + ' are typing...';
+  else if (names.length > 2) t = 'Several people are typing...';
+  $('typing').textContent = t;
+}
+function onTyping(from) {
+  clearTimeout(typers.get(from));
+  typers.set(from, setTimeout(() => { typers.delete(from); renderTyping(); }, 3000));
+  renderTyping();
+}
+function clearTyper(from) { clearTimeout(typers.get(from)); typers.delete(from); renderTyping(); }
+function clearTypers() { for (const t of typers.values()) clearTimeout(t); typers.clear(); renderTyping(); }
+$('text').addEventListener('input', () => {
+  if (!$('text').value.trim()) return;
+  const now = Date.now();
+  if (now - lastTypingSent < 2000) return;
+  lastTypingSent = now;
+  api('/api/typing', {}).catch(() => {});
+});
 
 function scrollDown() { const m = $('msgs'); m.scrollTop = m.scrollHeight; }
 
@@ -320,6 +408,7 @@ function addMessage(d) {
   meta.textContent = (d.from === me ? 'You' : d.from) + ' · ' + new Date(d.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const body = document.createElement('div'); body.textContent = d.text;
   div.append(meta, body); $('msgs').append(div); scrollDown();
+  clearTyper(d.from);
 }
 function addSystem(text) {
   const div = document.createElement('div'); div.className = 'sys'; div.textContent = text;
@@ -332,12 +421,14 @@ $('sendForm').onsubmit = async e => {
   const text = $('text').value.trim();
   if (!text) return;
   $('text').value = '';
+  lastTypingSent = 0;
   try { await api('/api/send', { text }); } catch (err) { addSystem(err.message); }
 };
 
 $('joinForm').onsubmit = async e => {
   e.preventDefault();
   $('joinErr').textContent = '';
+  if (!confirmLeave()) return;
   try {
     await api('/api/join', { code: $('joinCode').value });
     $('joinCode').value = '';
@@ -345,8 +436,19 @@ $('joinForm').onsubmit = async e => {
 };
 
 $('newRoom').onclick = async () => {
-  if (!confirm('Leave this room and get a new code?')) return;
+  if (roomInfo && roomInfo.owner === me && roomInfo.members.length > 1) { if (!confirmLeave()) return; }
+  else if (!confirm('Leave this room and get a new code?')) return;
   try { await api('/api/newroom', {}); } catch (err) { addSystem(err.message); }
+};
+
+$('lockBtn').onclick = async () => {
+  try { await api('/api/lock', { locked: !(roomInfo && roomInfo.locked) }); } catch (err) { addSystem(err.message); }
+};
+
+$('roomToggle').onclick = () => {
+  const open = $('main').classList.toggle('open');
+  $('roomToggle').setAttribute('aria-expanded', open);
+  $('mChev').innerHTML = open ? 'Hide &#9652;' : 'Room details &#9662;';
 };
 
 $('copy').onclick = async () => {
