@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>QuadChat</title>
 <style>
   :root {
@@ -97,7 +97,24 @@
   .preview img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; }
   .preview .pvname { flex: 1; color: var(--muted); font-size: 14px; }
   .recbar { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-top: 1px solid var(--line); background: var(--card); }
-  .recbar .grow { flex: 1; }
+  .rec-top { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; }
+  .rec-top select { margin-left: auto; }
+  .rec-act { display: flex; gap: 10px; }
+  #recTime { white-space: nowrap; }
+  #sendBtn { width: 46px; padding: 0; border-radius: 50%; display: grid; place-items: center; flex: none; }
+  #sendBtn svg, .dovefly svg { display: block; }
+  #sendBtn:active svg { transform: translate(2px, -2px) rotate(-8deg); }
+  /* a copy of the dove flies up and away when a message is sent */
+  .dovefly { position: fixed; z-index: 60; pointer-events: none; color: var(--brand); animation: dovefly 1s cubic-bezier(.25,.6,.35,1) forwards; }
+  @keyframes dovefly {
+    0%   { transform: translate(0, 0) rotate(0) scale(1); opacity: 1; }
+    55%  { opacity: 1; }
+    100% { transform: translate(10px, -210px) rotate(-18deg) scale(.55); opacity: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { .dovefly { display: none; } #sendBtn:active svg { transform: none; } }
+  .m.cont { margin-top: -4px; }
+  .m.cont .meta { display: none; }
+  .side .only-phone { display: none; }
   .recbar select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; max-width: 150px; }
   .recbar select:focus { outline: 2px solid var(--brand); border-color: transparent; }
   .recbar .btn { padding: 9px 16px; }
@@ -108,27 +125,64 @@
 
   @media (max-width: 760px) {
     input { font-size: 16px; }                       /* stops iPhones zooming in on typing */
-    .top { padding: 8px 12px; }
-    .top .who { display: none; }
-    .main { display: flex; flex-direction: column; }
-    .mbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%;
-            padding: 10px 14px; background: var(--card); color: var(--text); border: 0; border-bottom: 1px solid var(--line); text-align: left; }
+    .top { display: none; }                          /* one slim bar instead of two: the room bar below is the header */
+    .main { display: flex; flex-direction: column; position: relative; }
+    .mbar { display: flex; align-items: center; gap: 10px; width: 100%; height: 48px; flex: none;
+            padding: 0 6px 0 14px; background: var(--card); color: var(--text); border-bottom: 1px solid var(--line); }
     .mbar .mcode { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 800; letter-spacing: .1em; color: var(--brand); }
-    .mbar .mmeta { color: var(--muted); font-size: 14px; flex: 1; }
-    .mbar .chev { color: var(--muted); font-size: 13px; font-weight: 600; }
-    .side { display: none; border-right: 0; border-bottom: 1px solid var(--line); max-height: 55vh; max-height: 55dvh; padding: 14px 16px; }
+    .mbar .mmeta { color: var(--muted); font-size: 14px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    /* the 3-dot button at the top right opens the room details */
+    .kebab { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0; background: transparent;
+             color: var(--text); border-radius: 50%; padding: 0; }
+    .kebab:active, .main.open .kebab { background: var(--theirs); }
+
+    /* room details float over the chat instead of pushing it away */
+    .side { display: none; position: absolute; top: 48px; left: 0; right: 0; z-index: 5; border-right: 0; border-bottom: 1px solid var(--line);
+            max-height: 70vh; max-height: 70dvh; padding: 14px 16px; box-shadow: 0 14px 28px rgba(0,0,0,.28); }
     .main.open .side { display: block; }
-    .block { margin-bottom: 18px; }
+    .side .hint { display: none; }
+    .side .only-phone { display: block; width: 100%; }
+    .side .only-phone .btn { width: 100%; color: var(--danger); }
+    .block { margin-bottom: 14px; }
+    .block:last-child { margin-bottom: 0; }
     .code { font-size: 28px; }
+    .rowwrap { display: flex; gap: 8px; margin-top: 10px; }
+    .rowwrap .row { margin-top: 0; flex: 1 1 auto; }
+    .rowwrap .row:first-child { flex: 2 1 0; }
+    .rowwrap .row:last-child:not(:first-child) { flex: 1 1 0; }
+    .rowwrap .btn { padding: 10px 6px; white-space: nowrap; }
+    .side .err { min-height: 0; margin-top: 6px; }
+    .side { padding-bottom: 16px; }
+
     .panel { flex: 1; min-height: 0; }
-    #msgs { padding: 12px; }
-    .m { max-width: 88%; }
-    .typing { padding: 0 14px 4px; }
-    form.send { padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); gap: 8px; }
-    form.send .btn { padding: 0 18px; }
-    .iconbtn { width: 40px; }
-    .preview { padding: 8px 12px; }
-    .recbar { padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); gap: 8px; }
+    #msgs { padding: 10px 12px; gap: 6px; }
+    .m { max-width: 86%; padding: 8px 12px; }
+    .m .meta { font-size: 11px; }
+    .m img.pic { max-height: 240px; max-height: min(240px, 38dvh); width: auto; max-width: 100%; }
+    .voice { min-width: 190px; }
+    .typing { padding: 0 14px 2px; min-height: 18px; font-size: 12px; }
+
+    /* composer: [photo] [message........] [mic or send] */
+    form.send { padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); gap: 8px; align-items: stretch; }
+    .iconbtn { width: 44px; min-height: 44px; }
+    form.send input#text { padding: 11px 14px; border-radius: 22px; }
+    #sendBtn { width: 44px; min-height: 44px; }
+    form.send:not(.has-content) #sendBtn { display: none; }
+    form.send.has-content #mic { display: none; }
+
+    .preview { padding: 8px 12px; gap: 10px; }
+    .preview img { width: 44px; height: 44px; }
+
+    /* recording bar: timer and voice on the first row, big Cancel / Send underneath */
+    .recbar { flex-direction: column; align-items: stretch; gap: 10px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); }
+    .rec-act .btn { flex: 1; padding: 12px 16px; }
+    .recbar select { font-size: 16px; max-width: 160px; }
+  }
+  /* phone turned sideways: keep the recording bar to one slim row */
+  @media (max-width: 900px) and (max-height: 500px) {
+    .recbar { flex-direction: row; align-items: center; padding: 8px 12px; }
+    .rec-act .btn { flex: none; padding: 9px 18px; }
+    .m img.pic { max-height: 40dvh; }
   }
 </style>
 </head>
@@ -179,21 +233,25 @@
     <div><span class="who" id="who"></span><button class="btn ghost" id="logout" type="button">Log out</button></div>
   </div>
   <div class="main" id="main">
-    <button class="mbar" id="roomToggle" type="button" aria-expanded="false" aria-controls="side">
+    <div class="mbar">
       <span class="mcode" id="mCode">------</span>
       <span class="mmeta" id="mMeta"></span>
-      <span class="chev" id="mChev">Room details &#9662;</span>
-    </button>
+      <button class="kebab" id="roomToggle" type="button" aria-label="Room details" aria-expanded="false" aria-controls="side">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
+      </button>
+    </div>
     <aside class="side" id="side">
       <div class="block">
         <h3>Your room code</h3>
         <div class="code" id="code">------</div>
-        <div class="row">
-          <button class="btn ghost" id="copy" type="button">Copy</button>
-          <button class="btn ghost" id="newRoom" type="button">New code</button>
-        </div>
-        <div class="row" id="ownerRow" hidden>
-          <button class="btn ghost" id="lockBtn" type="button">Lock room</button>
+        <div class="rowwrap">
+          <div class="row">
+            <button class="btn ghost" id="copy" type="button">Copy</button>
+            <button class="btn ghost" id="newRoom" type="button">New code</button>
+          </div>
+          <div class="row" id="ownerRow" hidden>
+            <button class="btn ghost" id="lockBtn" type="button">Lock room</button>
+          </div>
         </div>
         <p class="hint" style="margin-top:10px">Share this code. The room closes if its owner leaves or logs out.</p>
       </div>
@@ -211,28 +269,34 @@
         </form>
         <p class="err" id="joinErr"></p>
       </div>
+      <div class="block only-phone">
+        <button class="btn ghost" id="logout2" type="button">Log out</button>
+      </div>
     </aside>
     <section class="panel">
       <div id="msgs" aria-live="polite"></div>
       <div class="typing" id="typing" aria-live="polite"></div>
       <div class="preview" id="preview" hidden>
         <img id="pvImg" alt="Selected photo">
-        <span class="pvname">Photo ready. Add a caption if you like, then press Send.</span>
+        <span class="pvname">Add a caption (optional), then send.</span>
         <button class="rm" id="pvCancel" type="button" aria-label="Remove the selected photo">Remove</button>
       </div>
       <div class="recbar" id="recBar" hidden>
-        <span class="recdot"></span>
-        <span id="recTime">0:00</span>
-        <span class="hint grow">Recording...</span>
-        <select id="fxSel" aria-label="Change my voice">
-          <option value="normal">Normal voice</option>
-          <option value="deep">Deep voice</option>
-          <option value="high">Chipmunk</option>
-          <option value="robot">Robot</option>
-          <option value="echo">Echo</option>
-        </select>
-        <button class="btn ghost" id="recCancel" type="button">Cancel</button>
-        <button class="btn" id="recSend" type="button">Send</button>
+        <div class="rec-top">
+          <span class="recdot"></span>
+          <span id="recTime">0:00</span>
+          <select id="fxSel" aria-label="Change my voice">
+            <option value="normal">Normal voice</option>
+            <option value="deep">Deep voice</option>
+            <option value="high">Chipmunk</option>
+            <option value="robot">Robot</option>
+            <option value="echo">Echo</option>
+          </select>
+        </div>
+        <div class="rec-act">
+          <button class="btn ghost" id="recCancel" type="button">Cancel</button>
+          <button class="btn" id="recSend" type="button">Send</button>
+        </div>
       </div>
       <form class="send" id="sendForm">
         <button class="iconbtn" id="attach" type="button" aria-label="Send a photo" title="Send a photo">
@@ -243,7 +307,8 @@
         <button class="iconbtn" id="mic" type="button" aria-label="Record a voice note" title="Record a voice note">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
         </button>
-        <button class="btn" type="submit">Send</button>
+        <button class="btn" id="sendBtn" type="submit" aria-label="Send" title="Send">
+          <svg id="dove" viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true"><path d="M16.4 10.5C13 9.2 9.6 6.4 7.2 2.2 6.4 6.6 7.4 10.6 10.4 13.4 12.6 13.2 14.8 12.2 16.4 10.5z"/><path d="M12.8 14.8C11.2 16.8 9.4 19.4 8.4 22.4 11.8 21.4 14.4 19 15.4 15.6z"/><path d="M22.9 8.6 20.9 7.6C20.4 6.3 18.7 6 17.9 7.2 17.4 8.1 17.3 9.3 16 10.4 13.4 12.3 9 13.7 1.8 16.8 6.4 17.1 10.4 17.2 13.6 16.1 16.8 14.9 18.8 12.6 19.5 10.8L21.7 9.7z"/></svg></button>
       </form>
     </section>
   </div>
@@ -364,11 +429,13 @@ $('authForm').onsubmit = async e => {
   } catch (err) { $('authErr').textContent = err.message; }
 };
 
-$('logout').onclick = async () => {
+async function doLogout() {
   if (!confirmLeave()) return;
   try { await api('/api/logout', {}); } catch (_) {}
   showAuth();
-};
+}
+$('logout').onclick = doLogout;
+$('logout2').onclick = doLogout;
 
 /* ---------- live connection ---------- */
 function connect() {
@@ -390,6 +457,7 @@ function renderState(s) {
     if (currentCode !== null) $('msgs').innerHTML = '';   // new room -> fresh chat
     clearTypers();
     stopRecording(false); clearPending();                 // never send a half-made photo or voice note to a different room
+    setPanel(false);                                      // phone: fold the room details away after joining or leaving
     currentCode = s.code;
     addSystem('You are in room ' + s.code);
   }
@@ -576,6 +644,7 @@ function setPending(blob) {
   $('pvImg').src = pendingImage.url;
   $('preview').hidden = false;
   $('text').placeholder = 'Add a caption (optional)...';
+  syncComposer();
 }
 function clearPending() {
   if (pendingImage) URL.revokeObjectURL(pendingImage.url);
@@ -583,7 +652,26 @@ function clearPending() {
   $('preview').hidden = true;
   $('pvImg').removeAttribute('src');
   $('text').placeholder = 'Type a message...';
+  syncComposer();
 }
+/* a dove takes off from the send button (a copy, so it still shows when the button hides on phones) */
+function flyDove() {
+  if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const src = $('dove'), r = $('sendBtn').getBoundingClientRect();
+  if (!src || !r.width) return;
+  const d = document.createElement('div');
+  d.className = 'dovefly';
+  d.style.left = (r.left + r.width / 2 - 15) + 'px';
+  d.style.top = (r.top + r.height / 2 - 15) + 'px';
+  d.innerHTML = src.outerHTML.replace(' id="dove"', '');
+  document.body.append(d);
+  setTimeout(() => d.remove(), 1000);
+}
+/* phones show the mic while the box is empty and the send arrow once there is something to send */
+function syncComposer() {
+  $('sendForm').classList.toggle('has-content', !!($('text').value.trim() || pendingImage));
+}
+$('text').addEventListener('input', syncComposer);
 async function pickImage(file) {
   if (rec) return;
   try { setPending(await prepareImage(file)); $('text').focus(); }
@@ -740,11 +828,15 @@ $('fxSel').onchange = () => saved.set('qc_fx', $('fxSel').value);
 $('recCancel').onclick = () => stopRecording(false);
 $('recSend').onclick = () => stopRecording(true);
 
+let lastFrom = null, lastTs = 0;     // used to tuck follow-up messages from the same person under the first one
 function addMessage(d) {
+  const cont = lastFrom === d.from && d.ts - lastTs < 120000;
+  lastFrom = d.from; lastTs = d.ts;
   const div = document.createElement('div');
-  div.className = 'm' + (d.from === me ? ' me' : '');
+  div.className = 'm' + (d.from === me ? ' me' : '') + (cont ? ' cont' : '');
   const meta = document.createElement('div'); meta.className = 'meta';
-  meta.textContent = (d.from === me ? 'You' : d.from) + ' · ' + new Date(d.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const clock = new Date(d.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  meta.textContent = d.from === me ? clock : d.from + ' · ' + clock;
   div.append(meta);
   if (d.media) div.append(d.media.kind === 'image' ? imageEl(d.media, d.from) : voiceEl(d.media));
   if (d.text) { const body = document.createElement('div'); body.textContent = d.text; div.append(body); }
@@ -752,6 +844,7 @@ function addMessage(d) {
   clearTyper(d.from);
 }
 function addSystem(text) {
+  lastFrom = null;
   const div = document.createElement('div'); div.className = 'sys'; div.textContent = text;
   $('msgs').append(div); scrollDown();
 }
@@ -760,15 +853,17 @@ function addSystem(text) {
 $('sendForm').onsubmit = async e => {
   e.preventDefault();
   const text = $('text').value.trim();
+  if (text || pendingImage) flyDove();
   if (pendingImage) {                                    // a photo is waiting: the text becomes its caption
     const p = pendingImage;
-    clearPending(); $('text').value = ''; lastTypingSent = 0;
-    if (!(await uploadMedia(p.blob, text))) { setPending(p.blob); if (!$('text').value) $('text').value = text; }
+    clearPending(); $('text').value = ''; lastTypingSent = 0; syncComposer();
+    if (!(await uploadMedia(p.blob, text))) { setPending(p.blob); if (!$('text').value) $('text').value = text; syncComposer(); }
     return;
   }
   if (!text) return;
   $('text').value = '';
   lastTypingSent = 0;
+  syncComposer();
   try { await api('/api/send', { text }); } catch (err) { addSystem(err.message); }
 };
 
@@ -792,11 +887,12 @@ $('lockBtn').onclick = async () => {
   try { await api('/api/lock', { locked: !(roomInfo && roomInfo.locked) }); } catch (err) { addSystem(err.message); }
 };
 
-$('roomToggle').onclick = () => {
-  const open = $('main').classList.toggle('open');
+function setPanel(open) {
+  $('main').classList.toggle('open', open);
   $('roomToggle').setAttribute('aria-expanded', open);
-  $('mChev').innerHTML = open ? 'Hide &#9652;' : 'Room details &#9662;';
-};
+}
+$('roomToggle').onclick = () => setPanel(!$('main').classList.contains('open'));
+$('msgs').addEventListener('click', () => setPanel(false));   // tap the chat to close the room details
 
 $('copy').onclick = async () => {
   const code = $('code').textContent;
