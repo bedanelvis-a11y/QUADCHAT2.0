@@ -13,6 +13,12 @@ const SESSION_MS = 12 * 60 * 60 * 1000; // stay logged in for 12h at most
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I to avoid mix-ups
 const USERS_FILE = process.env.USERS_FILE || path.join(__dirname, 'users.json');
 
+// photos and voice notes (kept in memory only, erased when the room closes)
+const MAX_IMAGE_BYTES = 6 * 1024 * 1024;        // biggest photo accepted
+const MAX_AUDIO_BYTES = 4 * 1024 * 1024;        // biggest voice note accepted (voice-changed notes are WAV, so a bit larger)
+const MAX_VOICE_SECONDS = 180;
+const MAX_ROOM_MEDIA_BYTES = 40 * 1024 * 1024;  // per room; the oldest files are dropped past this
+
 // ---------------------------------------------------------------- accounts
 let users = {};
 try { users = JSON.parse(fs.readFileSync(USERS_FILE, 'utf8')); } catch (_) { /* first run */ }
@@ -32,6 +38,7 @@ function checkPassword(pw, rec) {
 const sessions = new Map();   // token -> session
 const byUser = new Map();     // lowercase username -> token (one login per user)
 const rooms = new Map();      // code -> { code, members: [session] }   (memory only)
+const media = new Map();      // id -> { room: code, type, buf }         (memory only)
 
 function newCode() {
   let code;
@@ -55,14 +62,21 @@ function broadcast(room, event, data) {
 }
 
 function createRoom(s) {
-  const room = { code: newCode(), members: [s], owner: s, locked: false, banned: new Set() };
+  const room = { code: newCode(), members: [s], owner: s, locked: false, banned: new Set(), mediaIds: [], mediaBytes: 0 };
   rooms.set(room.code, room);
   s.room = room;
   return room;
 }
 
+function purgeMedia(room) {
+  for (const id of room.mediaIds) media.delete(id);
+  room.mediaIds = [];
+  room.mediaBytes = 0;
+}
+
 function closeRoom(room, owner) {
   rooms.delete(room.code);              // the owner left -> the code is erased for everyone
+  purgeMedia(room);                     // ...and so are its photos and voice notes
   const others = room.members.filter(m => m !== owner);
   room.members = [];
   for (const m of others) {
@@ -103,6 +117,7 @@ function createSession(username) {
     expires: Date.now() + SESSION_MS,
     lastMsg: 0,
     lastTyping: 0,
+    lastMedia: 0,
     fails: [],
   };
   sessions.set(s.token, s);
@@ -145,6 +160,36 @@ function readBody(req) {
   });
 }
 
+function readRaw(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', c => {
+      size += c.length;
+      if (size > limit) { reject(new Error('too big')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+// Decide what an uploaded file really is from its first bytes (never trust the browser's label).
+// SVG and anything else that could carry scripts is deliberately not accepted.
+function sniffMedia(b) {
+  if (b.length < 12) return null;
+  const head = b.toString('latin1', 0, 12);
+  if (b[0] === 0x89 && head.slice(1, 4) === 'PNG') return { kind: 'image', type: 'image/png' };
+  if (b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF) return { kind: 'image', type: 'image/jpeg' };
+  if (head.startsWith('GIF87a') || head.startsWith('GIF89a')) return { kind: 'image', type: 'image/gif' };
+  if (head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP') return { kind: 'image', type: 'image/webp' };
+  if (b[0] === 0x1A && b[1] === 0x45 && b[2] === 0xDF && b[3] === 0xA3) return { kind: 'audio', type: 'audio/webm' }; // Chrome, Firefox, Edge
+  if (head.startsWith('RIFF') && head.slice(8, 12) === 'WAVE') return { kind: 'audio', type: 'audio/wav' };       // voice-changed notes
+  if (head.startsWith('OggS')) return { kind: 'audio', type: 'audio/ogg' };
+  if (head.slice(4, 8) === 'ftyp') return { kind: 'audio', type: 'audio/mp4' };                                    // Safari
+  return null;
+}
+
 const loginAttempts = new Map(); // ip -> [timestamps]
 function tooManyAttempts(ip) {
   const now = Date.now();
@@ -173,7 +218,7 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
           'X-Content-Type-Options': 'nosniff',
-          'Content-Security-Policy': "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'",
+          'Content-Security-Policy': "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' blob:; media-src 'self'",
         });
         res.end(html);
       });
@@ -287,6 +332,82 @@ const server = http.createServer(async (req, res) => {
       if (!s.room) return json(res, 400, { error: 'You are not in a room' });
       broadcast(s.room, 'message', { from: s.username, text, ts: now });
       return json(res, 200, { ok: true });
+    }
+
+    // ---- send a photo or a voice note (the request body is the raw file)
+    if (route === 'POST /api/media') {
+      const room = s.room;
+      if (!room) { req.resume(); return json(res, 400, { error: 'You are not in a room' }); }
+      const now = Date.now();
+      if (now - s.lastMedia < 1000) { req.resume(); return json(res, 429, { error: 'Slow down a little' }); }
+      s.lastMedia = now;
+      const declared = parseInt(req.headers['content-length'] || '0', 10);
+      if (declared > MAX_IMAGE_BYTES) {
+        res.setHeader('Connection', 'close');
+        return json(res, 413, { error: 'That file is too big (photos up to 6 MB, voice notes up to 4 MB)' });
+      }
+      const buf = await readRaw(req, MAX_IMAGE_BYTES);
+      if (s.room !== room) return json(res, 409, { error: 'You left the room before the upload finished' });
+      const kind = sniffMedia(buf);
+      if (!kind) return json(res, 415, { error: 'Only PNG, JPEG, GIF or WebP photos and voice notes are allowed' });
+      if (kind.kind === 'audio' && buf.length > MAX_AUDIO_BYTES) return json(res, 413, { error: 'That voice note is too big (4 MB max)' });
+
+      const id = crypto.randomBytes(16).toString('hex');
+      media.set(id, { room: room.code, type: kind.type, buf });
+      room.mediaIds.push(id);
+      room.mediaBytes += buf.length;
+      while (room.mediaBytes > MAX_ROOM_MEDIA_BYTES && room.mediaIds.length > 1) {   // drop the oldest files
+        const oldId = room.mediaIds.shift();
+        const old = media.get(oldId);
+        if (old) room.mediaBytes -= old.buf.length;
+        media.delete(oldId);
+      }
+
+      const out = { id, kind: kind.kind };
+      if (kind.kind === 'audio') {
+        out.dur = Math.min(MAX_VOICE_SECONDS, Math.max(1, parseInt(url.searchParams.get('dur'), 10) || 1));
+      }
+      const caption = kind.kind === 'image' ? String(url.searchParams.get('caption') || '').trim().slice(0, 500) : '';
+      broadcast(room, 'message', { from: s.username, text: caption, ts: now, media: out });
+      return json(res, 200, { ok: true });
+    }
+
+    // ---- download a photo or voice note (only people currently in the same room)
+    const mm = req.method === 'GET' && url.pathname.match(/^\/api\/media\/([a-f0-9]{32})$/);
+    if (mm) {
+      const item = media.get(mm[1]);
+      if (!item || !s.room || s.room.code !== item.room) return json(res, 404, { error: 'Not found' });
+      const total = item.buf.length;
+      const headers = {
+        'Content-Type': item.type,
+        'Accept-Ranges': 'bytes',                       // Safari needs this to play audio
+        'Cache-Control': 'private, max-age=3600',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; sandbox",
+        'Content-Disposition': 'inline',
+      };
+      const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+      if (range && (range[1] !== '' || range[2] !== '')) {
+        let start, end;
+        if (range[1] === '') {                          // "last N bytes"
+          start = Math.max(0, total - parseInt(range[2], 10));
+          end = total - 1;
+        } else {
+          start = parseInt(range[1], 10);
+          end = range[2] === '' ? total - 1 : Math.min(parseInt(range[2], 10), total - 1);
+        }
+        if (start > end || start >= total) {
+          res.writeHead(416, { 'Content-Range': 'bytes */' + total });
+          return res.end();
+        }
+        res.writeHead(206, Object.assign({}, headers, {
+          'Content-Range': 'bytes ' + start + '-' + end + '/' + total,
+          'Content-Length': end - start + 1,
+        }));
+        return res.end(item.buf.subarray(start, end + 1));
+      }
+      res.writeHead(200, Object.assign({}, headers, { 'Content-Length': total }));
+      return res.end(item.buf);
     }
 
     // ---- typing indicator (tells the others in the room, not you)
