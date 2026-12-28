@@ -7,11 +7,11 @@
 <style>
   :root {
     --bg: #f3f5f9; --card: #ffffff; --text: #19212c; --muted: #657083; --line: #e1e6ee;
-    --brand: #5b4bdb; --brand-dark: #4638b8; --mine: #5b4bdb; --mine-text: #fff; --theirs: #eef1f6; --danger: #c2332f;
+    --brand: #5b4bdb; --brand-dark: #4638b8; --mine: #5b4bdb; --mine-text: #fff; --theirs: #eef1f6; --danger: #c2332f; --nm-l: 36%;
   }
   @media (prefers-color-scheme: dark) {
     :root { --bg: #0e1218; --card: #161c25; --text: #e7ecf3; --muted: #93a0b2; --line: #262f3d;
-            --brand: #7b6dff; --brand-dark: #6556ee; --theirs: #202938; --danger: #ff6b66; }
+            --brand: #7b6dff; --brand-dark: #6556ee; --theirs: #202938; --danger: #ff6b66; --nm-l: 72%; }
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
@@ -69,8 +69,8 @@
   .m.me { align-self: flex-end; background: var(--mine); color: var(--mine-text); border-bottom-right-radius: 4px; }
   .m:not(.me) { border-bottom-left-radius: 4px; }
   .m .meta { font-size: 11px; opacity: .7; margin-bottom: 2px; white-space: normal; }
-  .sys { align-self: center; color: var(--muted); font-size: 13px; padding: 2px 10px; }
-  .typing { min-height: 22px; padding: 0 18px 4px; font-size: 13px; color: var(--muted); font-style: italic; }
+  .sys { align-self: center; color: var(--muted); font-size: 13px; padding: 2px 10px; text-align: center; }
+  .typing { min-height: 22px; padding: 0 18px 4px; font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
   .mbar { display: none; }
   .badge { font-size: 11px; font-weight: 700; color: var(--brand); border: 1px solid var(--brand); border-radius: 999px; padding: 0 7px; margin-left: 2px; }
   .locked { color: var(--danger); font-weight: 700; }
@@ -112,6 +112,37 @@
     100% { transform: translate(10px, -210px) rotate(-18deg) scale(.55); opacity: 0; }
   }
   @media (prefers-reduced-motion: reduce) { .dovefly { display: none; } #sendBtn:active svg { transform: none; } }
+  /* coloured initials so you can tell people apart at a glance */
+  .av { width: 22px; height: 22px; border-radius: 50%; display: inline-grid; place-items: center; color: #fff; font-size: 12px; font-weight: 700; flex: none; line-height: 1; }
+  .typing .av { width: 18px; height: 18px; font-size: 10px; }
+  .tw { display: inline-flex; }
+  .tw .av + .av { margin-left: -6px; box-shadow: 0 0 0 2px var(--bg); }
+  .dots i { display: inline-block; width: 4px; height: 4px; border-radius: 50%; background: currentColor; margin-right: 3px; animation: blink3 1.2s infinite; }
+  .dots i:nth-child(2) { animation-delay: .2s; }
+  .dots i:nth-child(3) { animation-delay: .4s; }
+  @keyframes blink3 { 0%, 60%, 100% { opacity: .25; } 30% { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .dots i { animation: none; opacity: .7; } }
+  .m .meta .nm { font-weight: 700; }
+  .m:not(.me) .meta { opacity: .95; }
+
+  /* reactions, the tap-a-message menu, deleted messages */
+  .m .rx { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; white-space: normal; }
+  .chip { font: inherit; font-size: 13px; line-height: 1; min-height: 26px; padding: 3px 9px; border-radius: 999px; color: inherit; border: 1px solid rgba(127,127,127,.35); background: rgba(127,127,127,.12); }
+  .chip.mine { border-color: var(--brand); background: rgba(91,75,219,.2); }
+  .m.me .chip { border-color: rgba(255,255,255,.45); background: rgba(255,255,255,.16); }
+  .m.me .chip.mine { border-color: #fff; background: rgba(255,255,255,.34); }
+  .acts { margin-top: 8px; background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 6px 18px rgba(0,0,0,.2); white-space: normal; overflow: hidden; }
+  .acts-rx { display: flex; gap: 2px; padding: 3px; }
+  .acts-rx button { border: 0; background: transparent; font-size: 20px; line-height: 1; width: 34px; height: 36px; border-radius: 10px; padding: 0; }
+  .acts-rx button:hover { background: var(--theirs); }
+  .acts-ops { display: flex; border-top: 1px solid var(--line); }
+  .acts-ops button { flex: 1; border: 0; background: transparent; color: var(--text); font-size: 14px; font-weight: 600; padding: 10px 8px; }
+  .acts-ops button + button { border-left: 1px solid var(--line); }
+  .acts-ops button:hover { background: var(--theirs); }
+  .acts-ops .del { color: var(--danger); }
+  .m.deleted { background: transparent; border: 1px dashed var(--line); color: var(--muted); font-style: italic; }
+  .m.me.deleted { color: var(--muted); }
+  @media (hover: none) { .m { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } }   /* touch: long-press opens the menu instead of selecting text */
   .m.cont { margin-top: -4px; }
   .m.cont .meta { display: none; }
   .side .only-phone { display: none; }
@@ -445,6 +476,8 @@ function connect() {
   es.addEventListener('message', e => addMessage(JSON.parse(e.data)));
   es.addEventListener('system', e => addSystem(JSON.parse(e.data).text));
   es.addEventListener('typing', e => onTyping(JSON.parse(e.data).from));
+  es.addEventListener('reactions', e => { const d = JSON.parse(e.data); onReactions(d.id, d.reactions); });
+  es.addEventListener('deleted', e => markDeleted(JSON.parse(e.data).id));
   es.onerror = async () => {
     if (es && es.readyState === EventSource.CLOSED) {   // server refused (session ended)
       try { await api('/api/me'); connect(); } catch (_) { showAuth(); }
@@ -460,6 +493,7 @@ function renderState(s) {
     setPanel(false);                                      // phone: fold the room details away after joining or leaving
     currentCode = s.code;
     addSystem('You are in room ' + s.code);
+    if (tab.get('qc_tip') !== '1') { tab.set('qc_tip', '1'); addSystem('Tip: tap a message to react to it or delete it. On photos, press and hold.'); }
   }
   roomInfo = s;
   const isOwner = s.owner === me;
@@ -474,7 +508,7 @@ function renderState(s) {
   $('members').innerHTML = '';
   s.members.forEach(n => {
     const li = document.createElement('li');
-    const dot = document.createElement('span'); dot.className = 'dot';
+    const dot = avatar(n);
     const name = document.createElement('span'); name.className = 'name'; name.textContent = n + (n === me ? ' (you)' : '');
     li.append(dot, name);
     if (n === s.owner) { const bd = document.createElement('span'); bd.className = 'badge'; bd.textContent = 'owner'; li.append(bd); }
@@ -501,13 +535,26 @@ function confirmLeave() {
 
 /* ---------- typing indicator ---------- */
 const typers = new Map();   // name -> timer that hides them after 3 seconds
+/* colour and initial for each person, the same everywhere */
+function hue(name) { let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 360; }
+function avatar(name) {
+  const a = document.createElement('span');
+  a.className = 'av'; a.textContent = name.charAt(0).toUpperCase(); a.title = name;
+  a.style.background = 'hsl(' + hue(name) + ' 55% 42%)';
+  return a;
+}
 function renderTyping() {
+  const box = $('typing');
+  box.replaceChildren();
   const names = [...typers.keys()];
-  let t = '';
-  if (names.length === 1) t = names[0] + ' is typing...';
-  else if (names.length === 2) t = names[0] + ' and ' + names[1] + ' are typing...';
-  else if (names.length > 2) t = 'Several people are typing...';
-  $('typing').textContent = t;
+  if (!names.length) return;
+  const stack = document.createElement('span'); stack.className = 'tw';
+  names.slice(0, 3).forEach(n => stack.append(avatar(n)));
+  const txt = document.createElement('span');
+  txt.textContent = names.length === 1 ? names[0] + ' is typing'
+    : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] + ' are typing';
+  const dots = document.createElement('span'); dots.className = 'dots'; dots.innerHTML = '<i></i><i></i><i></i>';
+  box.append(stack, txt, dots);
 }
 function onTyping(from) {
   clearTimeout(typers.get(from));
@@ -548,7 +595,7 @@ function imageEl(m, from) {
     const gone = document.createElement('div'); gone.className = 'gone'; gone.textContent = 'Photo no longer available';
     img.replaceWith(gone);
   };
-  img.onclick = () => window.open(img.src, '_blank', 'noopener');
+  img.onclick = () => { const m = img.closest('.m'); if (m && m._lp) return; window.open(img.src, '_blank', 'noopener'); };
   img.src = mediaUrl(m.id);
   return img;
 }
@@ -561,9 +608,11 @@ function voiceEl(m) {
   const fill = document.createElement('div'); fill.className = 'fill'; bar.append(fill);
   const time = document.createElement('span'); time.className = 'vt'; time.textContent = fmt(m.dur);
   wrap.append(btn, bar, time);
+  wrap._audio = null;
 
   const a = new Audio();
   a.preload = 'none';
+  wrap._audio = a;
   a.src = mediaUrl(m.id);
   btn.onclick = () => {
     if (a.paused) {
@@ -829,19 +878,119 @@ $('recCancel').onclick = () => stopRecording(false);
 $('recSend').onclick = () => stopRecording(true);
 
 let lastFrom = null, lastTs = 0;     // used to tuck follow-up messages from the same person under the first one
+const REACTS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+const msgEl = id => $('msgs').querySelector('[data-id="' + id + '"]');
+
 function addMessage(d) {
   const cont = lastFrom === d.from && d.ts - lastTs < 120000;
   lastFrom = d.from; lastTs = d.ts;
   const div = document.createElement('div');
   div.className = 'm' + (d.from === me ? ' me' : '') + (cont ? ' cont' : '');
+  if (d.id) div.dataset.id = d.id;
+  div._text = d.text || '';
   const meta = document.createElement('div'); meta.className = 'meta';
   const clock = new Date(d.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  meta.textContent = d.from === me ? clock : d.from + ' · ' + clock;
+  if (d.from === me) meta.textContent = clock;
+  else {
+    const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = d.from;
+    nm.style.color = 'hsl(' + hue(d.from) + ' 60% var(--nm-l))';
+    meta.append(nm, ' \u00b7 ' + clock);
+  }
   div.append(meta);
   if (d.media) div.append(d.media.kind === 'image' ? imageEl(d.media, d.from) : voiceEl(d.media));
   if (d.text) { const body = document.createElement('div'); body.textContent = d.text; div.append(body); }
+  if (d.id) {
+    // tap the message, right-click it, or press and hold it to react / copy / delete
+    div.addEventListener('click', e => {
+      if (div._lp) { div._lp = false; return; }                    // this click is the end of a long-press
+      if (e.target.closest('button, img.pic, .rx, .acts')) return;
+      openActs(div);
+    });
+    div.addEventListener('contextmenu', e => { e.preventDefault(); openActs(div); });
+    let timer = null;
+    div.addEventListener('touchstart', () => { timer = setTimeout(() => { div._lp = true; openActs(div); }, 500); }, { passive: true });
+    for (const ev of ['touchmove', 'touchcancel']) div.addEventListener(ev, () => clearTimeout(timer), { passive: true });
+    div.addEventListener('touchend', () => { clearTimeout(timer); setTimeout(() => { div._lp = false; }, 500); }, { passive: true });
+  }
   $('msgs').append(div); scrollDown();
   clearTyper(d.from);
+}
+
+/* ---------- reactions, copy, delete ---------- */
+function closeActs() { document.querySelectorAll('.acts').forEach(a => a.remove()); }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeActs(); });
+
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); }
+  catch (_) {
+    const x = document.createElement('textarea'); x.value = t; document.body.append(x);
+    x.select(); document.execCommand('copy'); x.remove();
+  }
+}
+function sendReaction(id, emoji) { api('/api/react', { id, emoji }).catch(err => addSystem(err.message)); }
+
+function openActs(div) {
+  if (div.classList.contains('deleted')) return;
+  const had = div.querySelector('.acts');
+  closeActs();
+  if (had) return;                                      // tapping again closes it
+  const id = div.dataset.id;
+  const bar = document.createElement('div'); bar.className = 'acts';
+  const top = document.createElement('div'); top.className = 'acts-rx';
+  for (const emoji of REACTS) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = emoji;
+    b.setAttribute('aria-label', 'React with ' + emoji);
+    b.onclick = e => { e.stopPropagation(); closeActs(); sendReaction(id, emoji); };
+    top.append(b);
+  }
+  bar.append(top);
+  const ops = document.createElement('div'); ops.className = 'acts-ops';
+  if (div._text) {
+    const c = document.createElement('button'); c.type = 'button'; c.textContent = 'Copy';
+    c.onclick = async e => { e.stopPropagation(); await copyText(div._text); closeActs(); };
+    ops.append(c);
+  }
+  if (div.classList.contains('me') || (roomInfo && roomInfo.owner === me)) {   // your own messages, or anyone's if you own the room
+    const del = document.createElement('button'); del.type = 'button'; del.className = 'del'; del.textContent = 'Delete';
+    del.onclick = async e => {
+      e.stopPropagation(); closeActs();
+      if (!confirm('Delete this message for everyone?')) return;
+      try { await api('/api/delete', { id }); } catch (err) { addSystem(err.message); }
+    };
+    ops.append(del);
+  }
+  if (ops.children.length) bar.append(ops);
+  div.append(bar);
+  bar.scrollIntoView({ block: 'nearest' });
+}
+
+function onReactions(id, reactions) {
+  const div = msgEl(id);
+  if (!div || div.classList.contains('deleted')) return;
+  let rx = div.querySelector('.rx');
+  const entries = Object.entries(reactions || {}).filter(([, names]) => names.length);
+  if (!entries.length) { if (rx) rx.remove(); return; }
+  if (!rx) { rx = document.createElement('div'); rx.className = 'rx'; div.insertBefore(rx, div.querySelector('.acts')); }
+  rx.replaceChildren();
+  for (const [emoji, names] of entries) {
+    const mine = names.includes(me);
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'chip' + (mine ? ' mine' : '');
+    b.textContent = emoji + ' ' + names.length;
+    b.title = names.join(', ');
+    b.setAttribute('aria-label', emoji + ' from ' + names.join(', ') + (mine ? ' (tap to remove yours)' : ' (tap to add yours)'));
+    b.onclick = e => { e.stopPropagation(); sendReaction(id, emoji); };
+    rx.append(b);
+  }
+}
+
+function markDeleted(id) {
+  const div = msgEl(id);
+  if (!div) return;
+  div.querySelectorAll('.voice').forEach(v => { if (v._audio) v._audio.pause(); });
+  div.replaceChildren();
+  div.classList.add('deleted');
+  div.textContent = 'This message was deleted';
+  div._text = '';
 }
 function addSystem(text) {
   lastFrom = null;
@@ -892,7 +1041,7 @@ function setPanel(open) {
   $('roomToggle').setAttribute('aria-expanded', open);
 }
 $('roomToggle').onclick = () => setPanel(!$('main').classList.contains('open'));
-$('msgs').addEventListener('click', () => setPanel(false));   // tap the chat to close the room details
+$('msgs').addEventListener('click', e => { setPanel(false); if (!e.target.closest('.m')) closeActs(); });   // tap the chat to close the room details / message menu
 
 $('copy').onclick = async () => {
   const code = $('code').textContent;
