@@ -19,6 +19,10 @@ const MAX_AUDIO_BYTES = 4 * 1024 * 1024;        // biggest voice note accepted (
 const MAX_VOICE_SECONDS = 180;
 const MAX_ROOM_MEDIA_BYTES = 40 * 1024 * 1024;  // per room; the oldest files are dropped past this
 
+// reactions and deleting
+const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];   // the only emoji that can be used
+const MAX_TRACKED_MSGS = 300;                            // per room; older messages can no longer be reacted to or deleted
+
 // ---------------------------------------------------------------- accounts
 let users = {};
 try { users = JSON.parse(fs.readFileSync(USERS_FILE, 'utf8')); } catch (_) { /* first run */ }
@@ -62,7 +66,7 @@ function broadcast(room, event, data) {
 }
 
 function createRoom(s) {
-  const room = { code: newCode(), members: [s], owner: s, locked: false, banned: new Set(), mediaIds: [], mediaBytes: 0 };
+  const room = { code: newCode(), members: [s], owner: s, locked: false, banned: new Set(), mediaIds: [], mediaBytes: 0, msgs: new Map() };
   rooms.set(room.code, room);
   s.room = room;
   return room;
@@ -72,6 +76,16 @@ function purgeMedia(room) {
   for (const id of room.mediaIds) media.delete(id);
   room.mediaIds = [];
   room.mediaBytes = 0;
+}
+
+function trackMsg(room, id, from, mediaId) {
+  room.msgs.set(id, { from, mediaId: mediaId || null, rx: new Map() });   // rx: emoji -> Set of usernames
+  while (room.msgs.size > MAX_TRACKED_MSGS) room.msgs.delete(room.msgs.keys().next().value);
+}
+function reactionsOf(m) {
+  const out = {};
+  for (const [emoji, who] of m.rx) if (who.size) out[emoji] = [...who];
+  return out;
 }
 
 function closeRoom(room, owner) {
@@ -118,6 +132,7 @@ function createSession(username) {
     lastMsg: 0,
     lastTyping: 0,
     lastMedia: 0,
+    lastReact: 0,
     fails: [],
   };
   sessions.set(s.token, s);
@@ -330,7 +345,9 @@ const server = http.createServer(async (req, res) => {
       if (now - s.lastMsg < 250) return json(res, 429, { error: 'Slow down a little' });
       s.lastMsg = now;
       if (!s.room) return json(res, 400, { error: 'You are not in a room' });
-      broadcast(s.room, 'message', { from: s.username, text, ts: now });
+      const id = crypto.randomBytes(6).toString('hex');
+      trackMsg(s.room, id, s.username, null);
+      broadcast(s.room, 'message', { id, from: s.username, text, ts: now });
       return json(res, 200, { ok: true });
     }
 
@@ -368,7 +385,9 @@ const server = http.createServer(async (req, res) => {
         out.dur = Math.min(MAX_VOICE_SECONDS, Math.max(1, parseInt(url.searchParams.get('dur'), 10) || 1));
       }
       const caption = kind.kind === 'image' ? String(url.searchParams.get('caption') || '').trim().slice(0, 500) : '';
-      broadcast(room, 'message', { from: s.username, text: caption, ts: now, media: out });
+      const msgId = crypto.randomBytes(6).toString('hex');
+      trackMsg(room, msgId, s.username, id);
+      broadcast(room, 'message', { id: msgId, from: s.username, text: caption, ts: now, media: out });
       return json(res, 200, { ok: true });
     }
 
@@ -408,6 +427,46 @@ const server = http.createServer(async (req, res) => {
       }
       res.writeHead(200, Object.assign({}, headers, { 'Content-Length': total }));
       return res.end(item.buf);
+    }
+
+    // ---- react to a message (tap the same emoji again to take it back)
+    if (route === 'POST /api/react') {
+      const body = await readBody(req);
+      const room = s.room;
+      if (!room) return json(res, 400, { error: 'You are not in a room' });
+      const now = Date.now();
+      if (now - s.lastReact < 150) return json(res, 429, { error: 'Slow down a little' });
+      s.lastReact = now;
+      const emoji = String(body.emoji || '');
+      if (!REACTIONS.includes(emoji)) return json(res, 400, { error: 'That reaction is not allowed' });
+      const id = String(body.id || '');
+      const m = room.msgs.get(id);
+      if (!m) return json(res, 404, { error: 'That message is gone' });
+      let who = m.rx.get(emoji);
+      if (!who) { who = new Set(); m.rx.set(emoji, who); }
+      if (who.has(s.username)) who.delete(s.username); else who.add(s.username);
+      broadcast(room, 'reactions', { id, reactions: reactionsOf(m) });
+      return json(res, 200, { ok: true });
+    }
+
+    // ---- delete a message for everyone (its author, or the room owner)
+    if (route === 'POST /api/delete') {
+      const body = await readBody(req);
+      const room = s.room;
+      if (!room) return json(res, 400, { error: 'You are not in a room' });
+      const id = String(body.id || '');
+      const m = room.msgs.get(id);
+      if (!m) return json(res, 404, { error: 'That message is gone' });
+      if (m.from !== s.username && room.owner !== s) return json(res, 403, { error: 'You can only delete your own messages' });
+      room.msgs.delete(id);
+      if (m.mediaId) {                                  // free the photo or voice note too
+        const item = media.get(m.mediaId);
+        if (item) room.mediaBytes -= item.buf.length;
+        media.delete(m.mediaId);
+        room.mediaIds = room.mediaIds.filter(x => x !== m.mediaId);
+      }
+      broadcast(room, 'deleted', { id });
+      return json(res, 200, { ok: true });
     }
 
     // ---- typing indicator (tells the others in the room, not you)
